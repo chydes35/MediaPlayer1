@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Collin Player</string>
+    <string name="notification_channel_name">Playback</string>
+</resources>
