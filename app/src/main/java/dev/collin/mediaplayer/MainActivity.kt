@@ -128,10 +128,12 @@ class MainActivity : ComponentActivity() {
         val uri = intent?.data ?: return
         // Playback of an external VIEW intent is started once the controller connects.
         pendingViewUri = uri
+        pendingViewMime = intent.type
     }
 
     companion object {
         var pendingViewUri: Uri? = null
+        var pendingViewMime: String? = null
     }
 }
 
@@ -172,8 +174,10 @@ private fun PlayerApp(
         val pending = MainActivity.pendingViewUri ?: return@LaunchedEffect
         val controller = player ?: return@LaunchedEffect
         MainActivity.pendingViewUri = null
+        val mime = MainActivity.pendingViewMime
+        MainActivity.pendingViewMime = null
         controller.setMediaItem(
-            androidx.media3.common.MediaItem.fromUri(pending),
+            dev.collin.mediaplayer.playback.MediaItems.fromUri(pending, mime),
         )
         controller.prepare()
         controller.play()

@@ -13,12 +13,14 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import dev.collin.mediaplayer.MainActivity
 import dev.collin.mediaplayer.MediaPlayerApp
 import dev.collin.mediaplayer.data.network.AppDataSourceFactory
@@ -27,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
 
 /**
  * Owns the ExoPlayer and [MediaSession] for the whole app.
@@ -51,7 +54,9 @@ class PlaybackService : MediaSessionService() {
     private val equalizer = EqualizerController()
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val metadataExecutor = Executors.newSingleThreadExecutor()
     private var sleepRunnable: Runnable? = null
+    private var restoringMetadata = false
 
     override fun onCreate() {
         super.onCreate()
@@ -62,6 +67,7 @@ class PlaybackService : MediaSessionService() {
             .setCallback(SessionCallback())
             .build()
         exoPlayer.addListener(PlayerEvents())
+        updateSkipButtons()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -87,6 +93,7 @@ class PlaybackService : MediaSessionService() {
         }
         mediaSession = null
         player = null
+        metadataExecutor.shutdownNow()
         scope.cancel()
         super.onDestroy()
     }
@@ -157,10 +164,91 @@ class PlaybackService : MediaSessionService() {
         sleepRunnable = null
     }
 
+    /**
+     * Lock-screen and notification controls read skip availability from the session.
+     * Previous stays available for a single item so it can restart the track. Next is
+     * published only when the queue has another item.
+     */
+    private fun updateSkipButtons() {
+        val session = mediaSession ?: return
+        val count = player?.mediaItemCount ?: 0
+        val buttons = mutableListOf(
+            CommandButton.Builder(CommandButton.ICON_PREVIOUS)
+                .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .setDisplayName("Previous")
+                .setSlots(CommandButton.SLOT_BACK)
+                .build(),
+        )
+        if (count > 1) {
+            buttons += CommandButton.Builder(CommandButton.ICON_NEXT)
+                .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT)
+                .setDisplayName("Next")
+                .setSlots(CommandButton.SLOT_FORWARD)
+                .build()
+        }
+        session.setMediaButtonPreferences(buttons)
+    }
+
+    private fun restoreMissingMetadata() {
+        val exo = player ?: return
+        if (restoringMetadata) return
+        val item = exo.currentMediaItem ?: return
+        val titleMissing = exo.mediaMetadata.title.isNullOrBlank() &&
+            exo.mediaMetadata.displayTitle.isNullOrBlank()
+        if (!titleMissing) return
+        val index = exo.currentMediaItemIndex
+        restoringMetadata = true
+        metadataExecutor.execute {
+            val enriched = try {
+                MediaMetadataResolver.enrich(this, item)
+            } catch (_: Throwable) {
+                MediaMetadataResolver.withFallbackTitle(item)
+            }
+            handler.post {
+                restoringMetadata = false
+                val current = player ?: return@post
+                if (current.currentMediaItemIndex != index) return@post
+                if (current.currentMediaItem?.mediaId != item.mediaId) return@post
+                if (enriched.mediaMetadata != current.currentMediaItem?.mediaMetadata) {
+                    current.replaceMediaItem(index, enriched)
+                }
+            }
+        }
+    }
+
+    private fun enrichItems(items: List<MediaItem>): ListenableFuture<List<MediaItem>> {
+        val future = SettableFuture.create<List<MediaItem>>()
+        try {
+            metadataExecutor.execute {
+                val enriched = items.map { item ->
+                    try {
+                        MediaMetadataResolver.enrich(this, item)
+                    } catch (_: Throwable) {
+                        MediaMetadataResolver.withFallbackTitle(item)
+                    }
+                }
+                future.set(enriched)
+            }
+        } catch (_: Exception) {
+            future.set(items.map { MediaMetadataResolver.withFallbackTitle(it) })
+        }
+        return future
+    }
+
     private inner class PlayerEvents : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             applyWakeMode(mediaItem)
             persistPosition()
+            updateSkipButtons()
+            restoreMissingMetadata()
+        }
+
+        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+            updateSkipButtons()
+        }
+
+        override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) {
+            restoreMissingMetadata()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -186,9 +274,32 @@ class PlaybackService : MediaSessionService() {
                 .add(PlaybackCommands.cancelSleep)
                 .add(PlaybackCommands.equalizer)
                 .build()
+            val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .add(Player.COMMAND_SEEK_TO_NEXT)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                .add(Player.COMMAND_GET_METADATA)
+                .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
+                .setAvailablePlayerCommands(playerCommands)
                 .build()
+        }
+
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: List<MediaItem>,
+        ): ListenableFuture<List<MediaItem>> {
+            // Resolve title, artist, and artwork before the item reaches ExoPlayer so the
+            // first notification already has a media title.
+            return Futures.transform(
+                enrichItems(mediaItems),
+                { enriched -> enriched },
+                { runnable -> handler.post(runnable) },
+            )
         }
 
         override fun onCustomCommand(

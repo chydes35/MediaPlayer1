@@ -7,7 +7,7 @@ Personal-use Android media player for local files and home servers. Built with K
 - Plays local audio and video from MediaStore and Storage Access Framework folder trees
 - Browses saved SMB/CIFS, WebDAV, and HTTP directory listings (or a direct HTTP URL)
 - Keeps playing when the screen is off or you switch apps, including audio from video files
-- Shows the system media notification and lock-screen controls (play/pause, skip, seek)
+- Shows the system media notification and lock-screen controls with the current title and artist (play/pause, skip, seek)
 - Library views for songs, albums, artists, folders, recently played, favorites, and basic playlists
 - Separate Videos grid with thumbnails
 - Persistent mini-player / Now Playing bar
@@ -30,7 +30,7 @@ Playback does **not** live in the Activity.
    - `setWakeMode(C.WAKE_MODE_LOCAL)` for local files
    - `C.WAKE_MODE_NETWORK` while the current item is SMB, HTTP, or HTTPS, so Wi-Fi stays available with the screen off
 4. `MainActivity` talks to the service through a `MediaController`. Disposing the Activity disconnects that controller only. It does not call `player.release()`.
-5. Media3 publishes the media notification and lock-screen controls from the session. Notification taps reopen `MainActivity`.
+5. Media3 publishes the media notification and lock-screen controls from the session. Each `MediaItem` carries title, artist, and artwork when those are known, so the lock screen shows the current track instead of a generic service title. Previous and next appear when the queue has more than one item. Notification taps reopen `MainActivity`.
 
 Video files keep their soundtrack in the background the same way: the video surface is owned by the UI, but the decoder and audio sink stay in the service.
 

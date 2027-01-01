@@ -22,9 +22,11 @@ object MediaItems {
         }
         val metadata = MediaMetadata.Builder()
             .setTitle(item.title)
+            .setDisplayTitle(item.title)
             .setArtist(item.artist)
+            .setAlbumArtist(item.artist)
             .setAlbumTitle(item.album)
-            .setArtworkUri(item.artworkUri?.let(Uri::parse))
+            .setArtworkUri(artworkUri(item))
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(
@@ -50,5 +52,23 @@ object MediaItems {
             )
         }
         return builder.build()
+    }
+
+    /** Builds a playable item for an external VIEW intent. Metadata is filled before playback. */
+    fun fromUri(uri: Uri, mimeType: String? = null): MediaItem {
+        val builder = MediaItem.Builder()
+            .setMediaId(uri.toString())
+            .setUri(uri)
+        if (!mimeType.isNullOrBlank()) builder.setMimeType(mimeType)
+        return builder.build()
+    }
+
+    /**
+     * Album-art content URIs can be decoded for the lock screen. A video file URI is not artwork.
+     */
+    private fun artworkUri(item: LibraryItem): Uri? {
+        val raw = item.artworkUri ?: return null
+        if (item.kind == MediaKind.VIDEO && raw == item.uri) return null
+        return Uri.parse(raw)
     }
 }
