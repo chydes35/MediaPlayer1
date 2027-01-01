@@ -15,7 +15,9 @@ import javax.crypto.spec.GCMParameterSpec
  * Location metadata lives separately; only the secret is encrypted here.
  */
 class CredentialVault(context: Context) {
-    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    // Defer the SharedPreferences disk read until a credential is actually needed.
+    private val prefs by lazy { appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
 
     fun save(locationId: String, password: String) {
         if (password.isEmpty()) {

@@ -39,6 +39,7 @@ class SmbDataSource : BaseDataSource(/* isNetwork= */ true) {
             }
             val password = app.credentials.read(location.id)
             val sharePath = SmbMediaUris.sharePath(dataSpec.uri.toString())
+            SmbClient.initializeBlocking()
             val smbUrl = SmbClient.smbUrl(location, sharePath).trimEnd('/')
             val file = jcifs.smb.SmbFile(smbUrl, SmbClient.contextFor(location, password))
             val randomAccess = SmbRandomAccessFile(file, "r")

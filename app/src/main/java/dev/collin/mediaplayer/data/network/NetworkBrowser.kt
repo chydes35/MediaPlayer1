@@ -80,6 +80,7 @@ class NetworkBrowser(
     }
 
     private fun listSmb(location: NetworkLocation, password: String, path: String): List<RemoteEntry> {
+        SmbClient.initializeBlocking()
         val folder = SmbClient.open(location, password, path.ifBlank { location.basePath })
         val files = try {
             folder.listFiles() ?: emptyArray()
